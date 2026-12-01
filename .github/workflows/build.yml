@@ -1,0 +1,55 @@
+name: Build SM-T820 Kernel
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git bc bison flex libssl-dev libelf-dev cpio zip unzip curl gcc-aarch64-linux-gnu make
+
+      - name: Clone kernel and AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/${{ github.repository_owner }}/android_kernel_samsung_msm8996.git kernel
+          git clone --depth=1 https://github.com/${{ github.repository_owner }}/AnyKernel3.git anykernel
+
+      - name: Configure gts3lwifi_defconfig (SD/FUSE + OTG options)
+        run: |
+          cd kernel
+          DEFCONFIG="arch/arm64/configs/gts3lwifi_defconfig"
+          scripts/config --file "$DEFCONFIG" \
+            --enable CONFIG_FUSE_FS \
+            --enable CONFIG_SDFAT_FS \
+            --enable CONFIG_IOSCHED_DEADLINE \
+            --enable CONFIG_USB_OTG \
+            --enable CONFIG_USB_EHCI_HCD \
+            --enable CONFIG_USB_XHCI_HCD \
+            --enable CONFIG_EXTCON || true
+          make -j$(nproc) ARCH=arm64 SUBARCH=arm64 CROSS_COMPILE=aarch64-linux-android- O=out gts3lwifi_defconfig
+          make -j$(nproc) ARCH=arm64 SUBARCH=arm64 CROSS_COMPILE=aarch64-linux-android- O=out olddefconfig
+
+      - name: Compile kernel
+        run: |
+          cd kernel
+          make -j$(nproc) ARCH=arm64 SUBARCH=arm64 CROSS_COMPILE=aarch64-linux-android- O=out
+
+      - name: Package AnyKernel3 flashable ZIP
+        run: |
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb anykernel/
+          sed -i 's/do.devicecheck=1/do.devicecheck=1/' anykernel/anykernel.sh
+          sed -i 's/device.name1=.*/device.name1=gts3lwifi/' anykernel/anykernel.sh
+          sed -i 's/device.name2=.*/device.name2=gts3lwifixx/' anykernel/anykernel.sh
+          cd anykernel
+          zip -r9 ../SM-T820-custom-kernel.zip * -x .git\* README.md *placeholder
+
+      - name: Upload flashable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SM-T820-custom-kernel
+          path: SM-T820-custom-kernel.zip
